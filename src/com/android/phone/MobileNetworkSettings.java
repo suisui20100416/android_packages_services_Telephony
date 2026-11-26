@@ -462,6 +462,13 @@ public class MobileNetworkSettings extends PreferenceActivity
                         // This is one of the modes we recognize
                         modemNetworkMode = buttonNetworkMode;
                         break;
+                    /* lte26007: 联芯私有网络模式 101(4G/3G/2G) / 102(3G/2G)。
+                     * 该 switch 只认 AOSP 标准值，不加这里用户点选后会被
+                     * "Invalid Network Mode chosen. Ignore." 直接丢弃。 */
+                    case 101:
+                    case 102:
+                        modemNetworkMode = buttonNetworkMode;
+                        break;
                     default:
                         loge("Invalid Network Mode (" + buttonNetworkMode + ") chosen. Ignore.");
                         return true;
@@ -504,6 +511,13 @@ public class MobileNetworkSettings extends PreferenceActivity
                         // This is one of the modes we recognize
                         modemNetworkMode = buttonNetworkMode;
                         break;
+                    /* lte26007: 联芯私有网络模式 101(4G/3G/2G) / 102(3G/2G)。
+                     * 该 switch 只认 AOSP 标准值，不加这里用户点选后会被
+                     * "Invalid Network Mode chosen. Ignore." 直接丢弃。 */
+                    case 101:
+                    case 102:
+                        modemNetworkMode = buttonNetworkMode;
+                        break;
                     default:
                         loge("Invalid Network Mode (" + buttonNetworkMode + ") chosen. Ignore.");
                         return true;
@@ -527,7 +541,12 @@ public class MobileNetworkSettings extends PreferenceActivity
 
     private void setPreferredNetworkType(int modemNetworkMode) {
         MSimTelephonyManager tm = MSimTelephonyManager.getDefault();
-        if (tm.isMultiSimEnabled()  &&
+        /* lte26007: 联芯 RIL 只接受私有值 101/102，AOSP 的
+         * NT_MODE_GSM_ONLY(9) 会 MODE_NOT_SUPPORTED；其失败回调会触发
+         * GET，把 UI 重置回 101，覆盖紧随其后的 102 设置，表现为
+         * "切换不生效"。lc 平台跳过这段预置。 */
+        boolean isLcRil = SystemProperties.get("ro.telephony.ril.v3", "").contains("lc");
+        if (!isLcRil && tm.isMultiSimEnabled()  &&
                 tm.getMultiSimConfiguration() ==
                         MSimTelephonyManager.MultiSimVariants.DSDS) {
             for (int i=0; i<tm.getPhoneCount(); i++) {
@@ -575,8 +594,16 @@ public class MobileNetworkSettings extends PreferenceActivity
                             settingsNetworkMode);
                 }
 
+                // Leadcore LC1860: private preferred network mode values
+                // (101 = 4G/3G/2G, 102 = 3G/2G). The list below only checks
+                // the AOSP values, so accept the vendor ones explicitly.
+                boolean lcPrivateMode =
+                        SystemProperties.get("ro.telephony.ril.v3", "").contains("lc")
+                        && (modemNetworkMode == 101 || modemNetworkMode == 102);
+
                 //check that modemNetworkMode is from an accepted value
-                if (modemNetworkMode == Phone.NT_MODE_WCDMA_PREF ||
+                if (lcPrivateMode ||
+                        modemNetworkMode == Phone.NT_MODE_WCDMA_PREF ||
                         modemNetworkMode == Phone.NT_MODE_GSM_ONLY ||
                         modemNetworkMode == Phone.NT_MODE_WCDMA_ONLY ||
                         modemNetworkMode == Phone.NT_MODE_GSM_UMTS ||
@@ -672,8 +699,12 @@ public class MobileNetworkSettings extends PreferenceActivity
 
         private void resetNetworkModeToDefault() {
             //set the mButtonPreferredNetworkMode
-            mButtonPreferredNetworkMode.setValue(Integer.toString(preferredNetworkMode));
-            mButtonEnabledNetworks.setValue(Integer.toString(preferredNetworkMode));
+            if (mButtonPreferredNetworkMode != null) {
+                mButtonPreferredNetworkMode.setValue(Integer.toString(preferredNetworkMode));
+            }
+            if (mButtonEnabledNetworks != null) {
+                mButtonEnabledNetworks.setValue(Integer.toString(preferredNetworkMode));
+            }
             //set the Settings.System
             setPreferredNetworkMode(preferredNetworkMode);
             //Set the Modem
@@ -684,6 +715,14 @@ public class MobileNetworkSettings extends PreferenceActivity
 
     /* package */
     static boolean isValidModemNetworkMode(Phone phone, int modemNetworkMode) {
+        // Leadcore LC1860: the vendor RIL reports its private default 101
+        // (ro.telephony.default_network); treat it as valid so the
+        // reset-to-default path is not taken on every visit (that path also
+        // dereferences the single-SIM-only preference and crashed).
+        if (SystemProperties.get("ro.telephony.ril.v3", "").contains("lc")
+                && modemNetworkMode == 101) {
+            return true;
+        }
         switch (modemNetworkMode) {
             case Phone.NT_MODE_WCDMA_PREF:
             case Phone.NT_MODE_GSM_ONLY:
@@ -836,6 +875,14 @@ public class MobileNetworkSettings extends PreferenceActivity
     }
 
     private void UpdateEnabledNetworksValueAndSummary(int NetworkMode) {
+        // Leadcore LC1860: private preferred network mode values (101/102),
+        // see the enabled_networks_values overlay in the device tree.
+        if (SystemProperties.get("ro.telephony.ril.v3", "").contains("lc")
+                && (NetworkMode == 101 || NetworkMode == 102)) {
+            mButtonEnabledNetworks.setValue(Integer.toString(NetworkMode));
+            mButtonEnabledNetworks.setSummary(NetworkMode == 101 ? "4G/3G/2G" : "3G/2G");
+            return;
+        }
         switch (NetworkMode) {
             case Phone.NT_MODE_WCDMA_ONLY:
             case Phone.NT_MODE_GSM_UMTS:
